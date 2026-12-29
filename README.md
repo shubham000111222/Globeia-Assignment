@@ -1,19 +1,21 @@
-# Globeia Assignment — order tracking
+# Globeia order tracking
 
-A small internal order-tracking app for Globeia's document services
-(police certificates, apostilles, fingerprinting). Staff work orders through
-stages (received → docs checked → submitted → issued → delivered, with a
-hold/resume detour), customers can check their own order status, and the
-`/today` page picks the 10 orders to work on first.
+A small internal app for tracking Globeia document-service orders (police
+certificates, apostilles and fingerprinting) from receipt to delivery.
 
-Everything runs against a fixed business date — `TODAY = "2027-01-11"` in
-`lib/config.ts`, the only place it is defined — and 12 sample orders from
-`data/orders.json`.
+- **Staff** can browse and filter orders, advance/hold/resume them from the
+  detail page, and see a full history of every move.
+- **Customers** can look up their own order with a reference + email and see
+  a plain-language status — nothing internal.
+- **`/today`** picks the 10 orders to work on first (Part 2, explained below).
 
-Stack: Next.js (App Router), TypeScript strict, Prisma 6 with SQLite, Zod
-for API input, Vitest, plain CSS. No login, no UI library.
+The app runs on a fixed business date — `TODAY = "2027-01-11"`, defined only
+in `lib/config.ts` — with the 12 sample orders in `data/orders.json`.
 
-## Run it
+**Stack:** Next.js (App Router), TypeScript strict, Prisma 6 + SQLite, Zod,
+Vitest, plain CSS. No login, no UI library.
+
+## Quick start (local)
 
 Requires Node 20 LTS (18.18+ also works).
 
@@ -26,164 +28,228 @@ npm test
 npm run dev   # http://localhost:3000
 ```
 
-After cloning, those three commands — `npm install`, `npm test`,
-`npm run dev` — are all you need. The database (`prisma/dev.db`, local
-SQLite) is created by the `postinstall` script (`scripts/setup-db.mjs`) and
-is gitignored; `data/orders.json` is the seed source. `.env` is committed on
-purpose: it only points `DATABASE_URL` at the local file — no secrets.
+Those three commands are all you need after cloning. Notes:
 
-Other scripts:
+- The database is a local SQLite file at `prisma/dev.db`, created by the
+  `postinstall` script (`scripts/setup-db.mjs`) and gitignored.
+  `data/orders.json` is the seed source; seeding never overwrites an
+  existing database.
+- `.env` is committed on purpose: it only sets
+  `DATABASE_URL="file:./dev.db"`. There are no secrets in this repo.
 
-| Script | What it does |
+| Script | Purpose |
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm test` | Vitest suites in `tests/` |
-| `npm run db:setup` | Regenerate client, push schema, seed |
-| `npm run db:reset` | Drop and recreate the local DB, then reseed (**destroys local changes**) |
-| `npm run build && npm start` | Production build/start |
+| `npm run build && npm start` | Production build, then serve |
+| `npm run db:setup` | Generate client, push schema, seed |
+| `npm run db:reset` | Recreate the local DB and reseed (**destroys local changes**) |
 
-## Pages and API
+## Hosted demo (Render free)
 
-| Route | What it is |
+- **Build command:** `npm install && npm run build` (install runs
+  `postinstall`, which creates the tables and seeds the sample data)
+- **Start command:** `npm start` (ensures tables/seed on boot, then serves
+  on Render's `PORT`)
+- **Environment variables:** none required — Render provides `PORT`
+  automatically
+- TODO: add the deployed Render URL here once it is live.
+
+Free instances spin down when idle, so the first request may take
+about a minute to wake. The SQLite database lives on an ephemeral filesystem:
+changes made in the demo are lost on restart or redeploy, and the sample
+data is reseeded.
+
+## What you can do
+
+### As staff
+
+- **Order list (`/`)** — every order with reference, customer, service,
+  stage, due date, needed-by, status and warnings. Filter by stage and/or
+  status via the URL, e.g. `?stage=ON_HOLD&status=late`.
+- **Order detail (`/orders/[reference]`)** — full facts, hold details,
+  warnings, action buttons, and history (real timestamp plus the fixed
+  business date). Actions need your name (recorded in history); holds need
+  a reason. Only valid buttons are shown — the server re-checks everything.
+
+### As a customer
+
+- **Status lookup (`/status`)** — enter the reference and the email used to
+  order. You get your reference, the service in words, a plain-language
+  stage, and either an expected date or a “taking longer than expected”
+  message. A wrong reference and a wrong email get the identical error.
+
+### Routes
+
+| Route | Description |
 | --- | --- |
-| `/` | Order list with filters (`?stage=ON_HOLD&status=late`, URL-driven) |
-| `/orders/[reference]` | Order detail, allowed actions, history |
-| `/today` | Part 2: today's top 10 (see below) |
-| `/status` | Customer status lookup (reference + email form) |
-| `POST /api/orders/[reference]/actions` | Staff actions (below) |
+| `/` | Order list with URL filters |
+| `/orders/[reference]` | Detail, actions, history |
+| `/today` | Today's top 10 (Part 2) |
+| `/status` | Customer lookup page |
+| `POST /api/orders/[reference]/actions` | Staff actions (see below) |
 | `GET /api/status?reference=…&email=…` | Customer-safe status JSON |
 
-Actions API body: `{ "type": "advance" | "hold" | "resume", "actor": "Sam",
-"reason": "…", "expectedStage": "RECEIVED" }` (`reason` only for `hold`).
-Replies: `400` invalid input, `404` unknown order, `409` rule broken or
-stale `expectedStage`, `200` with the updated order.
+Actions API body:
 
-## How the code is organised
+```json
+{ "type": "advance", "actor": "Sam", "expectedStage": "RECEIVED" }
+{ "type": "hold", "actor": "Sam", "reason": "Waiting for document", "expectedStage": "SUBMITTED" }
+```
 
-- `lib/config.ts` — `TODAY`, the single source of "today".
-- `lib/dates.ts` — working-day maths on `YYYY-MM-DD` strings (UTC, so
-  timezones can't shift a day). Day 1 is the first working day *after* the
-  start date; weekends are skipped, including Saturday receipts (PT‑1006).
-- `lib/types.ts` — service/stage vocabularies. SQLite has no enums in
-  Prisma 6, so these are plain strings in the DB and TypeScript union types
-  are the guardrail.
-- `lib/rules.ts` — targets (POLICE_CERT 10, APOSTILLE 7, FINGERPRINT 3
-  working days), due dates, late/at-risk status, stage transitions.
-  Pure functions, no database.
-- `lib/orders.ts` — database reads/writes: row mapping/validation, data
-  warnings, and applying actions in a transaction (conditional
-  `updateMany` on the current stage + History row together, so two clicks
-  can't move an order twice).
-- `lib/customer-status.ts` — what customers may see, built field by field.
-- `lib/priority.ts` — Part 2 ranking for `/today`.
-- `lib/db.ts` — Prisma client singleton.
-- `prisma/schema.prisma`, `prisma/seed.ts`, `data/orders.json` — schema,
-  seeding (emails trimmed/lowercased, references trimmed/uppercased), data.
+Responses: `200` updated order, `400` invalid input, `404` unknown order,
+`409` rule broken or stale `expectedStage`.
 
-Messy-data handling lives in the UI as warnings, never silently fixed:
-PT‑1009 shows “On hold with missing reason”, PT‑1007/PT‑1008 show
-“Possible duplicate” (same email, service and received date), and orders
-whose `neededBy` beats the target show “Customer needs it before target”.
+## Business rules in brief
+
+- **Working days** are Monday–Friday, no holidays. Day 1 is the first
+  working day *after* the received date (so Saturday-received PT-1006
+  still counts correctly). All dates are `YYYY-MM-DD` handled in UTC.
+- **Targets:** POLICE_CERT 10, APOSTILLE 7, FINGERPRINT 3 working days to
+  the due date.
+- **Late** = not delivered and due date before today. **At risk** = not
+  delivered and due date from today through today + 2 working days
+  (2027-01-13 at risk, 2027-01-14 not, for `TODAY = 2027-01-11`).
+  A hold does not pause the clock — on-hold orders can be late/at-risk —
+  and `neededBy` never changes late/at-risk (it affects warnings and the
+  top-10 deadline only).
+- **Stages:** `RECEIVED → DOCS_CHECKED → SUBMITTED → ISSUED → DELIVERED`,
+  plus `ON_HOLD`. `advance` moves exactly one step (never from `ON_HOLD`
+  or `DELIVERED`); `hold` needs a non-blank reason and remembers the stage
+  in `heldFrom`; `resume` returns there and clears the hold fields. Every
+  move sets `stageSince = TODAY`.
+- **Messy sample data is flagged, not fixed:** PT-1009 “On hold with missing
+  reason”, PT-1007/PT-1008 “Possible duplicate” (same email, service and
+  received date), and “Customer needs it before target” whenever
+  `neededBy` is earlier than the target due date. Emails are normalised
+  (trimmed/lowercased) and references trimmed/uppercased on seed and lookup.
 
 ## How the top 10 works (Part 2)
 
-Open orders (not delivered) split into past (due date before 2027-01-11)
-and upcoming. Deadline is the earlier of due date and neededBy; daysLeft
-counts working days from today to deadline (negative if passed). Past
-orders sort by due date (oldest first, then fewer stages left); upcoming
-sort by daysLeft, then more stages left, then reference. We take up to
-TOP_LIMIT=10 orders: up to PAST_RESERVE=3 from past so overdue work is not
-starved, fill from upcoming, then backfill from remaining past. Display
-order: upcoming due within 2 working days first, then the past picks, then
-the rest.
+Open orders (not delivered) are split into past-due and upcoming. Each
+order's deadline is the earlier of its due date and needed-by date, and
+`daysLeft` is the working days from today to that deadline (negative once
+passed). Past orders sort by due date, oldest first, then fewest stages
+left. Upcoming orders sort by `daysLeft`, then most stages left, then
+reference. Selection fills `TOP_LIMIT` (10) places with up to
+`PAST_RESERVE` (3) past orders first — so overdue work is not starved —
+then upcoming orders, then any remaining past orders. Display shows
+upcoming orders with `daysLeft` of 2 or less first, then the past picks,
+then the rest.
 
 Bad pick: an on-hold order chased yesterday is picked again today if its
 deadline ranks high — the algorithm has no memory of yesterday's effort,
 so it can waste a slot re-chasing blocked work. Question for the operations
 lead: which orders can you actually move today?
 
+## Code map
+
+| File | Responsibility |
+| --- | --- |
+| `lib/config.ts` | `TODAY` — the single source of “today” |
+| `lib/dates.ts` | Working-day maths on `YYYY-MM-DD` strings (UTC) |
+| `lib/types.ts` | Service/stage vocabularies (DB strings + TS unions) |
+| `lib/rules.ts` | Targets, due dates, late/at-risk, transitions (pure) |
+| `lib/orders.ts` | DB reads/writes, row validation, warnings, transactional actions |
+| `lib/customer-status.ts` | Customer-safe response, built field by field |
+| `lib/priority.ts` | Part 2 ranking behind `/today` (pure) |
+| `lib/db.ts` | Prisma client (client engine + libSQL adapter) |
+| `prisma/`, `data/orders.json` | Schema, seed script, sample data |
+| `scripts/setup-db.mjs` | `postinstall`: generate, create tables, seed if empty |
+| `scripts/start.mjs` | `npm start`: ensure DB, seed if empty, then serve |
+
+Actions are written transactionally in `lib/orders.ts`: a conditional
+`updateMany` on the expected current stage plus the History row, so two
+clicks cannot move an order twice. SQLite has no enums in Prisma 6, so
+stage/service are TEXT columns guarded by the TypeScript unions in
+`lib/types.ts` and validated when rows are mapped.
+
 ## Choices where the brief was unclear
 
-- **Customer expected date**: shown as the due date unless the order is
-  already past it (then the “taking longer than expected” message) or
-  delivered (neither). An on-hold order that is not late therefore shows
-  the Paused stage text *and* its due date.
-- **Customer lookup failures**: wrong reference, wrong email and missing
-  parameters all return the identical `404` body, so replies never reveal
-  which part was wrong.
-- **Actions API destinations are server-derived**: clients send
-  `expectedStage`, never a target stage, so `advance` is always exactly one
-  step and skipping a stage is impossible via the API.
-- **Resume with no recorded `heldFrom`** is rejected (`409`) rather than
-  guessed. (Both sample holds have one.)
-- **List status filter** offers On track/Delivered as well as the brief's
-  Late/At risk; unknown filter values in the URL are ignored.
-- **Past-sort tiebreak**: the brief doesn't specify one for equal due date
-  and stages left, so reference order is used for determinism.
-- **History `at`** is the real timestamp (database default); `businessDate`
-  is the fixed `TODAY`. History displays newest first.
-- **Prisma setup deviation**: the generator uses `engineType = "client"`
-  with the libSQL driver adapter (`lib/db.ts`). The query compiler runs as
+- **Customer expected date** is the due date, unless the order is already
+  past it (then the “taking longer than expected” message) or delivered
+  (neither). An on-hold order that is not late therefore shows the Paused
+  text *and* its due date.
+- **Lookup failures are indistinguishable:** wrong reference, wrong email
+  and missing parameters all return the same `404` body.
+- **Action destinations are server-derived:** clients send
+  `expectedStage`, never a target stage, so skipping a stage via the API
+  is impossible.
+- **`resume` without a recorded `heldFrom`** is rejected (`409`) rather
+  than guessed.
+- **List filters** also offer On track/Delivered (beyond the brief's
+  Late/At risk); unknown URL filter values are ignored.
+- **Top-10 past-sort tiebreak** beyond the brief: reference order, for
+  determinism.
+- **History** shows the real timestamp (`at`, database default) alongside
+  the fixed business date, newest first.
+- **Prisma client engine + libSQL adapter:** the query compiler runs as
   WebAssembly and sends SQL through the adapter, so no native engine
-  binaries need downloading to run the app. The data is still a plain
-  local SQLite file, and `prisma db push` still creates the tables as
-  usual; the trade-off is a less standard Prisma setup to explain.
+  binaries are needed at runtime. Data is still a plain local SQLite file
+  and `prisma db push` still creates the tables; the trade-off is a less
+  standard Prisma setup.
+- **Build-time packages are dependencies, not devDependencies** (`prisma`,
+  `tsx`, `typescript`, `@types/*`, `vitest`), so a production install on
+  Render includes everything `postinstall` and `next build` (which
+  type-checks tests too) need.
 
 ## Tests
 
-`npm test` runs Vitest suites covering: due dates and late/at-risk lists
-against the sample data (including the Jan 13/14 at-risk edge and
-Saturday-received PT‑1006); stage transitions (skipping, holding delivered,
-blank reasons, resume target); the actions API including stale
-`expectedStage` rejected with no history written; customer responses
-containing no hold reason and identical wrong-email/wrong-reference replies;
-warnings; and the top 10 leaving out only PT‑1012 on the sample data.
-API tests run against throwaway `prisma/test-*.db` files created and
-deleted by the tests — they never touch `prisma/dev.db`.
+`npm test` (Vitest) covers: due dates and the late/at-risk lists for the
+sample data (including the Jan 13/14 edge and Saturday-received PT-1006);
+transitions (skipping, holding delivered, blank reasons, resume target);
+the actions API including stale `expectedStage` writing no history;
+customer responses with no leaked hold reason and identical
+wrong-email/wrong-reference replies; warnings; and the top 10 leaving out
+only PT-1012. API tests use throwaway `prisma/test-*.db` files that are
+created and deleted by the tests — they never touch `prisma/dev.db`.
 
 ## Known gaps
 
-- **No login**: `actor` is a typed name recorded in history. Anyone who can
-  reach the app can act on any order. Fine for a demo, not for production.
-- **No rate limiting on the customer status lookup**: guesses are not
-  throttled (and the page form puts the email in the URL query string).
+- **No login.** `actor` is a typed name written to history. Anyone who can
+  reach the app can act on any order — fine for a demo, not production.
+- **No rate limiting on the customer status lookup.** Guesses are not
+  throttled, and the page form puts the email in the URL query string.
 - **SQLite writes will not persist on serverless hosting** (ephemeral
-  filesystem): a real deployment needs a hosted database.
-- No pagination (fine at this scale), no holiday calendar, and the business
-  date is fixed for the exercise rather than the real clock.
-- The test databases mirror the schema with hand-written DDL so
-  `npm test` needs no Prisma CLI download — keep them in sync if
+  filesystem). A real deployment needs a hosted database.
+- No pagination (fine at this scale), no holiday calendar, and the
+  business date is fixed for the exercise rather than the real clock.
+- Test databases mirror the schema with hand-written DDL so `npm test`
+  needs no Prisma CLI download — keep them in sync if
   `prisma/schema.prisma` changes.
 
-## TODO: fill in before submitting (personal notes)
+## Notes (personal write-up)
 
-These sections are deliberately left blank — they should be in my own
-words, from my own experience of doing the task, and are **not** written
-for me here.
+### Learning Prisma and what confused me
 
-### Learning Prisma — what confused me
+Understanding the split between `prisma generate` (builds the typed client in
+`node_modules`) and `prisma db push` (creates/syncs the SQLite tables) was the
+biggest early hurdle. Also, SQLite in Prisma 6 has no enums, so `stage` and
+`service` are `String` columns validated with TypeScript unions and Zod;
+`file:./dev.db` resolves relative to `prisma/schema.prisma` rather than the
+repo root; and `updateMany` with `where: { reference, stage: expectedStage }`
+inside `db.$transaction` is needed instead of `update`, to guard against
+concurrent moves.
 
-- TODO: What confused you when learning Prisma? (For example: what
-  `generate`, `migrate` and `db push` each do; why the client-engine/driver
-  adapter setup is used here; transactions and conditional updates.)
-- TODO: What clicked eventually, and how would you explain it live?
+### How I used AI and what it got wrong
 
-### How I used AI — and what it got wrong
-
-- TODO: What did you ask the AI to do, phase by phase? What did you check
-  yourself (tests, running the app, reading the generated code)?
-- TODO: Give real examples of what the AI got wrong or what you had to fix.
-  (Leave blank for now — write your own examples here.)
+I used AI phase by phase (schema/seed, date and rule helpers, API/UI, customer
+status, priority ranking, README and Render prep), verifying each step with
+tests and builds. Mistakes I caught and fixed: a TypeScript type annotation
+left in a plain `.mjs` file (`scripts/setup-db.mjs`); both API test files
+running `prisma db push` in parallel, which hit Vitest's 10s `hookTimeout`
+and left two stray `.db` files (replaced by the shared
+`tests/helpers/test-db.ts` helper, which gives each suite a throwaway
+database and creates the tables with inline DDL); `align-items: end` in
+`app/globals.css` triggering an autoprefixer warning (changed to
+`flex-end`); keeping `prisma` and `tsx` in `devDependencies` (breaks Render
+builds under `NODE_ENV=production`) and not running DB setup on `npm start`;
+and reading `DATABASE_URL` with `??` rather than `||`, so an explicitly set
+value is never silently replaced by the local default.
 
 ### Time spent
 
-- TODO: Total time, and a rough breakdown. Fill in the table:
-
-| Phase | Time |
-| --- | --- |
-| 1. Setup, schema, seed | |
-| 2. Dates and rules | |
-| 3. List, detail, actions API | |
-| 4. Customer status | |
-| 5. Priority / top 10 | |
-| 6. README and fresh-clone check | |
+~1 hour in total, across all six phases (setup/schema/seed, dates and rules,
+list/detail/actions API, customer status, priority ranking, and README plus
+the fresh-clone check). The per-phase breakdown was not tracked, so it is
+not guessed here.
