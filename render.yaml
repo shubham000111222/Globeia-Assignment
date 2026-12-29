@@ -20,4 +20,4 @@ services:
     # on the PORT Render provides.
     startCommand: npm start
     healthCheckPath: /
-    autoDeploy: true
+    autoDeployTrigger: commit
