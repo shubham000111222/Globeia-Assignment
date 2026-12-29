@@ -1,0 +1,23 @@
+# Render blueprint for the hosted demo.
+# Apply it from the Render dashboard:  New -> Blueprint -> select this repo.
+#
+# This is the same single web service described in the README - no extra
+# services and no hosted database. The data stays a local SQLite file, which
+# lives on an ephemeral filesystem on the free plan.
+services:
+  - type: web
+    name: globeia-order-tracking
+    runtime: node
+    plan: free
+    # The app code currently lives on the assignment branch. If you merge
+    # the pull request into main first, delete the next line so Render
+    # deploys main.
+    branch: arena/6575c3f8-globeia-assignment
+    # npm install runs postinstall: prisma generate, create the tables,
+    # seed the sample orders (only if the database is empty).
+    buildCommand: npm install && npm run build
+    # scripts/start.mjs re-checks the tables and seed on boot, then serves
+    # on the PORT Render provides.
+    startCommand: npm start
+    healthCheckPath: /
+    autoDeploy: true

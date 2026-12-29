@@ -53,6 +53,10 @@ Those three commands are all you need after cloning. Notes:
   on Render's `PORT`)
 - **Environment variables:** none required — Render provides `PORT`
   automatically
+- **Blueprint:** `render.yaml` in the repo root holds the same settings
+  (Render → New → Blueprint → pick this repo). It points at the branch the
+  code is on; if the pull request is merged into `main` first, delete the
+  `branch:` line so the service deploys `main`.
 - TODO: add the deployed Render URL here once it is live.
 
 Free instances spin down when idle, so the first request may take
