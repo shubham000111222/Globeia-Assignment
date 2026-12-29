@@ -9,10 +9,8 @@ services:
     name: globeia-order-tracking
     runtime: node
     plan: free
-    # The app code currently lives on the assignment branch. If you merge
-    # the pull request into main first, delete the next line so Render
-    # deploys main.
-    branch: arena/6575c3f8-globeia-assignment
+    # No branch pin: the service deploys the repo's default branch (main),
+    # which holds the app.
     # npm install runs postinstall: prisma generate, create the tables,
     # seed the sample orders (only if the database is empty).
     buildCommand: npm install && npm run build
