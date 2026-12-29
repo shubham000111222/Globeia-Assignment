@@ -1,0 +1,12 @@
+node_modules/
+.next/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local SQLite databases (no secrets; .env is committed on purpose so a fresh
+# clone can run `npm install` and get a working database).
+prisma/*.db
+prisma/*.db-journal
+*.db
+*.db-journal
