@@ -56,7 +56,7 @@ Those three commands are all you need after cloning. Notes:
 - **Blueprint:** `render.yaml` in the repo root holds the same settings
   (Render → New → Blueprint → pick this repo), so the service can be created
   in one step instead of by hand.
-- TODO: add the deployed Render URL here once it is live.
+- **Live demo:** https://globeia-order-tracking.onrender.com
 
 Free instances spin down when idle, so the first request may take
 about a minute to wake. The SQLite database lives on an ephemeral filesystem:
