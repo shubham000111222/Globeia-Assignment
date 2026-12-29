@@ -1,0 +1,45 @@
+// Globeia order tracking — SQLite schema.
+//
+// SQLite has no native enums in Prisma 6, so stage / service / action are
+// stored as plain strings. The allowed values are enforced in TypeScript
+// (see lib/types.ts and lib/rules.ts).
+
+generator client {
+  provider = "prisma-client-js"
+  // "client" engine: the query compiler runs as WebAssembly and talks to
+  // SQLite through a driver adapter (see lib/db.ts), so no native engine
+  // binaries need to be downloaded to run the app.
+  engineType = "client"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Order {
+  reference    String    @id
+  customerName String
+  email        String
+  service      String // POLICE_CERT | APOSTILLE | FINGERPRINT
+  receivedOn   String // YYYY-MM-DD
+  stage        String // RECEIVED | DOCS_CHECKED | SUBMITTED | ISSUED | DELIVERED | ON_HOLD
+  stageSince   String // YYYY-MM-DD
+  neededBy     String? // YYYY-MM-DD, customer's own deadline (may be before the target)
+  heldFrom     String? // stage the order was in before the hold
+  holdReason   String?
+  history      History[]
+}
+
+model History {
+  id             Int      @id @default(autoincrement())
+  orderReference String
+  order          Order    @relation(fields: [orderReference], references: [reference], onDelete: Cascade)
+  action         String // advance | hold | resume
+  fromStage      String
+  toStage        String
+  reason         String?
+  actor          String
+  at             DateTime @default(now()) // real wall-clock timestamp
+  businessDate   String // TODAY when the action happened
+}
